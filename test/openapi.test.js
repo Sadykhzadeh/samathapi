@@ -161,6 +161,23 @@ test('the answer range it says a task has by default is the one the server draws
   }
 });
 
+test('the options of an answer range are inside it when it has four answers, and around it when it has fewer', async () => {
+  const parameters = Object.fromEntries(spec.paths['/gen'].get.parameters.map((p) => [p.name, p]));
+  assert.match(parameters.answerMin.description, /narrower than four answers/);
+  const outside = async (min, max) => {
+    let count = 0;
+    for (let seed = 1; seed <= 40; seed++) {
+      const tasks = await (await fetch(`${base}/gen?answerMin=${min}&answerMax=${max}&count=10&length=3&seed=${seed}`)).json();
+      for (const task of tasks) {
+        if (task.quizOptions.some((option) => option < min || option > max)) count++;
+      }
+    }
+    return count;
+  };
+  assert.equal(await outside(10, 13), 0);
+  assert.ok(await outside(10, 12) > 0);
+});
+
 test('every response the spec documents is given, with the type and the headers it names', async () => {
   const exercised = new Set();
   const reply = async (path, init, status) => {

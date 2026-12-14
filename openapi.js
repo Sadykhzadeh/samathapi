@@ -129,7 +129,7 @@ export const buildSpec = ({ version, lengthMin, lengthMax, countMax, seedMax, op
             {
               name: 'answerMin',
               in: 'query',
-              description: `The least answer a task may have, with answerMax, which has to come with it, at most ${answerSpan} more. Without them ${answersDefault}. The four options stay inside the range.`,
+              description: `The least answer a task may have, with answerMax, which has to come with it, at most ${answerSpan} more. Without them ${answersDefault}. The four options stay inside the range when it has four answers or more; a range narrower than four answers has them fall around the answer.`,
               schema: { type: 'integer', minimum: answerLeast, maximum: answerLimit },
             },
             {
