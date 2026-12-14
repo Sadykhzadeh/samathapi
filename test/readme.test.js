@@ -97,6 +97,12 @@ test('the limits in the README tables are the ones the server enforces', () => {
   assert.ok(rowsOf('answerMin').some((row) => row.includes(`\`${DEFAULT_RANGE.min}\` and \`${DEFAULT_RANGE.max}\``)));
 });
 
+test('the README says the options of a range narrower than four answers fall around the answer', () => {
+  const row = rowsOf('quizOptions')[0];
+  assert.ok(row, 'no quizOptions row');
+  assert.match(row, /narrower than four answers/);
+});
+
 test('the defaults in the README settings table are the ones the server reads', () => {
   const config = readConfig({});
   const defaults = { PORT: config.port, lengthFrom: config.lengthFrom, lengthTo: config.lengthTo, brackets: config.brackets, negatives: config.negatives };
