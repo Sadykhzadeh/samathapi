@@ -222,8 +222,8 @@ who has noticed that 11 is never the answer can rule it out.
 
 A few combinations cannot be built, and a request that gets no task is a `400`
 that says which. `divide` alone with `brackets=never` runs out of room at 8
-numbers, where about one request in five is built, and at 10 none is; from 3
-under `max=10` none is. `subtract` alone with `negatives=false` and
+numbers, where about one request in five is built, and at 10 none is; with
+`brackets=never` and `max=10`, none is built from 3. `subtract` alone with `negatives=false` and
 `brackets=never` under `max=20` builds about half its tasks at 7 numbers and
 few at 8; and `add` alone cannot make 12 numbers within `max=10` without
 negatives, since each is at least 1. Nor can it make an answer below its number of

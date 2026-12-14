@@ -103,6 +103,10 @@ test('the README says the options of a range narrower than four answers fall aro
   assert.match(row, /narrower than four answers/);
 });
 
+test('the README says the divide limit under max=10 is for brackets=never', () => {
+  assert.match(readme, /`brackets=never` and `max=10`, none is built from 3/);
+});
+
 test('the defaults in the README settings table are the ones the server reads', () => {
   const config = readConfig({});
   const defaults = { PORT: config.port, lengthFrom: config.lengthFrom, lengthTo: config.lengthTo, brackets: config.brackets, negatives: config.negatives };
