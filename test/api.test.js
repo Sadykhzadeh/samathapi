@@ -1059,6 +1059,15 @@ test('a trailing slash or capitals still reach the endpoint', async () => {
   }
 });
 
+test('a letter written as a percent escape in the path is the letter', async () => {
+  for (const path of ['/%67en', '/%47EN/', '/health%7a']) {
+    assert.equal((await fetch(`${base}${path}`)).status, 200, path);
+  }
+  for (const path of ['/gen%2F', '/gen%2f%2f', '/%2567en', '/gen%00']) {
+    assert.equal((await fetch(`${base}${path}`)).status, 404, path);
+  }
+});
+
 test('a CONNECT gets the 405 the other methods get, and its connection is closed after it', async () => {
   const { port } = server.address();
   const socket = net.connect(port, '127.0.0.1');

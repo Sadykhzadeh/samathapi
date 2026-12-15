@@ -838,7 +838,12 @@ export const createApp = (config, generate = mathGen, timeouts = {}) => {
   }));
 
   const handle = (req, res) => {
-    let path = pathOf(req.url).toLowerCase();
+    // A letter, digit, - . _ or ~ written as %XX is the character itself, and
+    // the escape of anything else, such as %2F, is left for the 404.
+    let path = pathOf(req.url).replace(/%([0-9a-f]{2})/gi, (escape, hex) => {
+      const character = String.fromCharCode(parseInt(hex, 16));
+      return /[A-Za-z0-9._~-]/.test(character) ? character : escape;
+    }).toLowerCase();
     if (path.length > 1 && path.endsWith('/')) path = path.slice(0, -1);
     const route = routes.get(path);
     if (req.method === 'OPTIONS' && req.url === '*') {
