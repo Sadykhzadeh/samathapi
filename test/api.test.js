@@ -1093,6 +1093,18 @@ test('an Expect other than 100-continue gets a JSON 417 with the CORS header', a
   assert.ok(reply.endsWith('{"error":"expectation failed"}'), reply);
 });
 
+test('an HTTP/1.1 request without a Host header gets the JSON 400 with the CORS header', async () => {
+  const { port } = server.address();
+  const socket = net.connect(port, '127.0.0.1');
+  await once(socket, 'connect');
+  socket.end('GET /gen HTTP/1.1\r\nConnection: close\r\n\r\n');
+  let reply = '';
+  for await (const chunk of socket) reply += chunk;
+  assert.match(reply, /^HTTP\/1\.1 400 Bad Request\r\n/);
+  assert.match(reply, /\r\nAccess-Control-Allow-Origin: \*\r\n/);
+  assert.ok(reply.endsWith('{"error":"bad request"}'), reply);
+});
+
 test('a target sent as a full URL, as a proxy sends it, reaches the same endpoint', async () => {
   const { port } = server.address();
   for (const target of [`http://127.0.0.1:${port}/healthz`, `http://example.test/gen?c=true`, `HTTP://example.test/gen/`]) {

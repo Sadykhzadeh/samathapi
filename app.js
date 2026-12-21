@@ -871,8 +871,15 @@ export const createApp = (config, generate = mathGen, timeouts = {}) => {
     }
   };
 
-  const server = http.createServer((req, res) => {
+  // Node answers an HTTP/1.1 request without a Host header with a bare 400 before
+  // any handler sees it, so it is asked not to and the check is made here, where
+  // the answer is the JSON error with its CORS header and has its log line.
+  const server = http.createServer({ requireHostHeader: false }, (req, res) => {
     if (config.accessLog) logAccess(req, res);
+    if (req.httpVersion === '1.1' && req.headers.host === undefined) {
+      send(res, 400, JSON_TYPE, '{"error":"bad request"}', { Connection: 'close' });
+      return;
+    }
     try {
       handle(req, res);
     } catch (error) {
