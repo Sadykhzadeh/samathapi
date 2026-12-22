@@ -121,6 +121,12 @@ test('the error the README quotes and the clamp it describes are the server\'s',
   assert.ok(readme.includes(`clamped to ${LENGTH_MIN}..${LENGTH_MAX}`));
 });
 
+test('the size the README gives for the OpenAPI document is the one the server sends', async () => {
+  const body = await (await fetch(`${base}/openapi.json`)).arrayBuffer();
+  const [, size] = readme.match(/`\/openapi\.json`, ([\d.]+) KB of it/);
+  assert.equal(size, (body.byteLength / 1024).toFixed(1));
+});
+
 test('the operators and numbers the README states are the server\'s', () => {
   const [row] = rowsOf('operators');
   for (const name of Object.keys(OPERATOR_NAMES)) assert.ok(row.includes(`\`${name}\``), name);

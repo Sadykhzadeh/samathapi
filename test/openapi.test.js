@@ -199,6 +199,9 @@ test('every response the spec documents is given, with the type and the headers 
   res = await reply('/openapi.json', undefined, 200);
   const specTag = res.headers.get('etag');
   assert.ok(specTag, 'openapi.json names an ETag');
+  const { headers: specHeaders } = spec.paths['/openapi.json'].get.responses[200];
+  assert.deepEqual(Object.keys(specHeaders).filter((name) => !res.headers.has(name)), []);
+  assert.equal(specHeaders['Cache-Control']?.description, `${res.headers.get('cache-control')}.`);
   await res.arrayBuffer();
   res = await reply('/openapi.json', { headers: { 'If-None-Match': specTag } }, 304);
   assert.equal(res.status, 304);

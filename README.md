@@ -331,7 +331,7 @@ An answer of 1 KB or more, a `count` of 16 or so, is gzipped for a client whose
 `Accept-Encoding` lists `gzip`, with a q no lower than one it gives `identity`,
 which `curl --compressed` and every browser do: 7.3 KB for `count=100` becomes 1.4 KB. A seeded answer is compressed once
 and kept that way, and its gzipped form has an `ETag` of its own. So is
-`/openapi.json`, 8.0 KB of it becoming 2.3 KB, compressed once when the server
+`/openapi.json`, 8.2 KB of it becoming 2.4 KB, compressed once when the server
 starts. Nothing else is compressed, brotli included.
 
 Every task is checked before it is served: it has to work out to its answer
