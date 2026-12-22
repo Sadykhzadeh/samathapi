@@ -871,10 +871,27 @@ export const createApp = (config, generate = mathGen, timeouts = {}) => {
     }
   };
 
+  // The last answer each connection still has to write. A client may send its next
+  // request before it has read the answer to the one before, and an answer that is
+  // written past Node, which keeps the order of its own, has to wait for that one.
+  const unwritten = new WeakMap();
+  const queue = ({ socket }, res) => {
+    unwritten.set(socket, res);
+    res.on('finish', () => {
+      if (unwritten.get(socket) === res) unwritten.delete(socket);
+    });
+  };
+  const afterAnswers = (socket, next) => {
+    const last = unwritten.get(socket);
+    if (last === undefined) next();
+    else last.on('finish', next);
+  };
+
   // Node answers an HTTP/1.1 request without a Host header with a bare 400 before
   // any handler sees it, so it is asked not to and the check is made here, where
   // the answer is the JSON error with its CORS header and has its log line.
   const server = http.createServer({ requireHostHeader: false }, (req, res) => {
+    queue(req, res);
     if (config.accessLog) logAccess(req, res);
     if (req.httpVersion === '1.1' && req.headers.host === undefined) {
       send(res, 400, JSON_TYPE, '{"error":"bad request"}', { Connection: 'close' });
@@ -891,18 +908,23 @@ export const createApp = (config, generate = mathGen, timeouts = {}) => {
   // A CONNECT gets the 405 that any other method the server does not take gets,
   // and its socket is closed once that is written. A client that resets the
   // connection first makes that write fail, and nothing else listens to the
-  // socket, so an error on it closes the socket here.
+  // socket, so an error on it closes the socket here. An answer before it may have
+  // closed the connection, and then there is nothing to answer on.
   server.on('connect', (req, socket) => {
-    const res = new http.ServerResponse(req);
-    if (config.accessLog) logAccess(req, res);
     socket.on('error', () => socket.destroy());
-    res.assignSocket(socket);
-    res.on('finish', () => socket.end());
-    send(res, 405, JSON_TYPE, '{"error":"method not allowed"}', { Allow: ALLOWED, Connection: 'close' });
+    afterAnswers(socket, () => {
+      if (!socket.writable) return;
+      const res = new http.ServerResponse(req);
+      if (config.accessLog) logAccess(req, res);
+      res.assignSocket(socket);
+      res.on('finish', () => socket.end());
+      send(res, 405, JSON_TYPE, '{"error":"method not allowed"}', { Allow: ALLOWED, Connection: 'close' });
+    });
   });
   // An Expect header other than 100-continue is answered by Node with a bare
   // 417 and no request event, so it gets the JSON error and its log line here.
   server.on('checkExpectation', (req, res) => {
+    queue(req, res);
     if (config.accessLog) logAccess(req, res);
     send(res, 417, JSON_TYPE, '{"error":"expectation failed"}');
   });

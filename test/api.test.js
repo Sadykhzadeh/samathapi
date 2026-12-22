@@ -1081,6 +1081,21 @@ test('a CONNECT gets the 405 the other methods get, and its connection is closed
   assert.ok(reply.endsWith('{"error":"method not allowed"}'), reply);
 });
 
+test('a CONNECT sent right behind other requests is answered after them, and the server stays up', async () => {
+  const { port } = server.address();
+  const host = 'HTTP/1.1\r\nHost: x\r\n';
+  for (const [ahead, statuses] of [
+    [`GET /healthz ${host}\r\n`, ['200', '405']],
+    [`GET /healthz ${host}\r\nGET /nope ${host}\r\n`, ['200', '404', '405']],
+    [`GET /healthz ${host}Expect: foo\r\n\r\n`, ['417', '405']],
+    [`GET /healthz ${host}Connection: close\r\n\r\n`, ['200']],
+  ]) {
+    const reply = await exchange(port, `${ahead}CONNECT example.test:443 ${host}\r\n`);
+    assert.deepEqual([...reply.matchAll(/HTTP\/1\.1 (\d{3}) /g)].map(([, status]) => status), statuses, ahead);
+  }
+  assert.equal((await fetch(`${base}/healthz`)).status, 200);
+});
+
 test('an Expect other than 100-continue gets a JSON 417 with the CORS header', async () => {
   const { port } = server.address();
   const socket = net.connect(port, '127.0.0.1');
