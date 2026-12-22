@@ -943,7 +943,8 @@ export const createApp = (config, generate = mathGen, timeouts = {}) => {
   // that runs past a timeout, gets the JSON error the other refusals get, with
   // the CORS header, so a page on another origin can read why. Node would
   // otherwise send a bare status line. A socket that has already carried an
-  // answer, such as a request whose body stalls after its 405, gets no second one.
+  // answer, such as a request whose body stalls after its 405, gets no second one,
+  // and is ended once the requests ahead of the refused one have their answers.
   // Such an answer has no method or path to log, so its line has dashes in
   // their place and its time runs from the connection, which the timeouts count from.
   //
@@ -957,11 +958,15 @@ export const createApp = (config, generate = mathGen, timeouts = {}) => {
     if (refused.has(socket)) return;
     refused.add(socket);
     socket.on('error', () => socket.destroy());
-    if (!socket.writable || socket.bytesWritten > 0) {
+    if (!socket.writable) {
       socket.destroy();
       return;
     }
     cutLater(socket);
+    if (socket.bytesWritten > 0) {
+      afterAnswers(socket, () => socket.end());
+      return;
+    }
     const status = { HPE_HEADER_OVERFLOW: 431, ERR_HTTP_REQUEST_TIMEOUT: 408 }[error.code] ?? 400;
     const res = new http.ServerResponse({ method: 'GET', httpVersionMajor: 1, httpVersionMinor: 1 });
     res.assignSocket(socket);

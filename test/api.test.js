@@ -1404,6 +1404,12 @@ test('a client that is still sending when it is refused reads why, and is not re
   assert.deepEqual(answer.match(/HTTP\/1\.1 \d{3}/g), ['HTTP/1.1 431']);
 });
 
+test('the requests ahead of one the parser refuses are all answered', async () => {
+  const get = (path) => `GET ${path} HTTP/1.1\r\nHost: x\r\n\r\n`;
+  const answer = await exchange(server.address().port, `${get('/healthz')}${get('/nope')}${get('/healthz')}NOT HTTP AT ALL\r\n\r\n`);
+  assert.deepEqual(answer.match(/HTTP\/1\.1 \d{3}/g), ['HTTP/1.1 200', 'HTTP/1.1 404', 'HTTP/1.1 200']);
+});
+
 test('a request that stalls past the headers timeout is answered 408 in JSON, then closed', { timeout: 15000 }, async () => {
   const app = createApp(readConfig({}), undefined, { headers: 300, request: 5000, keepAlive: 1000, check: 50 });
   const { server: slow } = await listen(app);
