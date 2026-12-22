@@ -639,13 +639,24 @@ const GZIP_FROM = 1024;
 const GZIPPED = { 'Content-Encoding': 'gzip' };
 const VARY = 'Accept, Accept-Encoding';
 
-// Whether an Accept-Encoding header lists gzip with a q above 0.
-const acceptsGzip = (header) => header !== undefined && header.split(',').some((part) => {
-  const [name, ...params] = part.split(';');
-  if (name.trim().toLowerCase() !== 'gzip') return false;
-  const q = params.map((param) => param.trim().toLowerCase()).find((param) => param.startsWith('q='));
-  return q === undefined || weightOf(q) > 0;
-});
+// The weight an Accept-Encoding header gives a coding, undefined when it does not list it.
+const codingWeight = (header, coding) => {
+  for (const part of header.split(',')) {
+    const [name, ...params] = part.split(';');
+    if (name.trim().toLowerCase() !== coding) continue;
+    const q = params.map((param) => param.trim().toLowerCase()).find((param) => param.startsWith('q='));
+    return q === undefined ? 1 : weightOf(q);
+  }
+  return undefined;
+};
+
+// Whether an Accept-Encoding header lists gzip with a q above 0, and does not ask
+// for the bytes as they are, which it calls identity, ahead of it.
+const acceptsGzip = (header) => {
+  if (header === undefined) return false;
+  const gzip = codingWeight(header, 'gzip') ?? 0;
+  return gzip > 0 && gzip >= (codingWeight(header, 'identity') ?? 0);
+};
 
 const etagOf = (body) => `"${createHash('sha256').update(body).digest('base64url').slice(0, 22)}"`;
 

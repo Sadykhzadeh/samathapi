@@ -328,8 +328,8 @@ An answer without a seed is new every time and says `Cache-Control: no-store`.
 again with `If-None-Match` and is told `304` instead of being sent it twice.
 
 An answer of 1 KB or more, a `count` of 16 or so, is gzipped for a client whose
-`Accept-Encoding` lists `gzip`, which `curl --compressed` and every browser
-do: 7.3 KB for `count=100` becomes 1.4 KB. A seeded answer is compressed once
+`Accept-Encoding` lists `gzip`, with a q no lower than one it gives `identity`,
+which `curl --compressed` and every browser do: 7.3 KB for `count=100` becomes 1.4 KB. A seeded answer is compressed once
 and kept that way, and its gzipped form has an `ETag` of its own. So is
 `/openapi.json`, 8.0 KB of it becoming 2.3 KB, compressed once when the server
 starts. Nothing else is compressed, brotli included.

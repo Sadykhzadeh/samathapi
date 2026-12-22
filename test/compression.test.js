@@ -67,6 +67,17 @@ test('gzip with a q above 0 is taken', async () => {
   }
 });
 
+test('a client that wants identity ahead of gzip gets the bytes as they are', async () => {
+  for (const [encoding, expected] of [
+    ['identity, gzip;q=0.5', undefined], ['gzip;q=0.2, identity;q=0.3', undefined],
+    ['identity;q=0.5, gzip', 'gzip'], ['identity, gzip', 'gzip'], ['gzip;q=0.1, identity;q=0', 'gzip'],
+  ]) {
+    for (const path of ['/gen?seed=3&count=100', '/openapi.json']) {
+      assert.equal((await raw(path, { 'Accept-Encoding': encoding })).res.headers['content-encoding'], expected, `${path} with ${encoding}`);
+    }
+  }
+});
+
 test('the gzipped seeded answer has a tag of its own, and answers a 304 under it', async () => {
   const path = '/gen?seed=11&count=100';
   const plain = (await raw(path, { 'Accept-Encoding': 'identity' })).res.headers.etag;
