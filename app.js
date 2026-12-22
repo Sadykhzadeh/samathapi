@@ -905,6 +905,14 @@ export const createApp = (config, generate = mathGen, timeouts = {}) => {
       else res.destroy();
     }
   });
+  // A refused connection is ended from this side once its answer is written, but
+  // stays open until the client ends its own, which one that never does would put
+  // off for good. So it is cut after as long as an idle connection is kept.
+  const cutLater = (socket) => {
+    const cut = setTimeout(() => socket.destroy(), server.keepAliveTimeout);
+    socket.on('close', () => clearTimeout(cut));
+  };
+
   // A CONNECT gets the 405 that any other method the server does not take gets,
   // and its socket is closed once that is written. A client that resets the
   // connection first makes that write fail, and nothing else listens to the
@@ -912,6 +920,9 @@ export const createApp = (config, generate = mathGen, timeouts = {}) => {
   // closed the connection, and then there is nothing to answer on.
   server.on('connect', (req, socket) => {
     socket.on('error', () => socket.destroy());
+    // Node reads nothing more from this socket, so the client's end would go unseen.
+    socket.resume();
+    cutLater(socket);
     afterAnswers(socket, () => {
       if (!socket.writable) return;
       const res = new http.ServerResponse(req);
@@ -943,6 +954,7 @@ export const createApp = (config, generate = mathGen, timeouts = {}) => {
       socket.destroy();
       return;
     }
+    cutLater(socket);
     const status = { HPE_HEADER_OVERFLOW: 431, ERR_HTTP_REQUEST_TIMEOUT: 408 }[error.code] ?? 400;
     const res = new http.ServerResponse({ method: 'GET', httpVersionMajor: 1, httpVersionMinor: 1 });
     res.assignSocket(socket);
