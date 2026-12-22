@@ -93,6 +93,12 @@ Every answer, an error too, carries `Access-Control-Allow-Origin: *`, so a page
 on any origin can call the API from the browser and read its `ETag` and `Allow`,
 and a preflight `OPTIONS` is answered with `204`.
 
+A request that is refused before its path is looked at gets the same JSON error:
+`400` when it is not HTTP or has no `Host` header, `408` when its headers take
+more than 20 seconds to arrive, `417` for an `Expect` other than `100-continue`
+and `431` when its first line and headers pass 16 KB. All but the `417` close
+the connection. One with no request on it is closed after 5 seconds.
+
 ### The task as JSON
 
 ```sh
