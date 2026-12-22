@@ -1,9 +1,10 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import http from 'node:http';
 import { parse } from 'dotenv';
 import {
-  ANSWER_LEAST, ANSWER_LIMIT, ANSWER_SPAN, CACHE_BYTES, COUNT_MAX, DEFAULT_RANGE, LENGTH_MAX, LENGTH_MIN, MAX_LEAST, MAX_MOST,
+  ANSWER_LEAST, ANSWER_LIMIT, ANSWER_SPAN, CACHE_BYTES, COUNT_MAX, DEFAULT_RANGE, HEADERS_TIMEOUT_MS, KEEP_ALIVE_TIMEOUT_MS, LENGTH_MAX, LENGTH_MIN, MAX_LEAST, MAX_MOST,
   OPERATOR_NAMES, PARAMETERS, REDRAWS, SEED_MAX, createApp, readConfig,
 } from '../app.js';
 
@@ -119,6 +120,27 @@ test('the error the README quotes and the clamp it describes are the server\'s',
   const { error } = await (await fetch(`${base}/gen?length=40`)).json();
   assert.ok(readme.includes(JSON.stringify({ error })), error);
   assert.ok(readme.includes(`clamped to ${LENGTH_MIN}..${LENGTH_MAX}`));
+});
+
+test('the size the README gives for the OpenAPI document is the one the server sends', async () => {
+  const body = await (await fetch(`${base}/openapi.json`)).arrayBuffer();
+  const [, size] = readme.match(/`\/openapi\.json`, ([\d.]+) KB of it/);
+  assert.equal(size, (body.byteLength / 1024).toFixed(1));
+});
+
+test('the times and the size the README gives for a refused request are the server\'s', async () => {
+  assert.match(readme, new RegExp(`more than ${HEADERS_TIMEOUT_MS / 1000} seconds to arrive`));
+  assert.match(readme, new RegExp(`no request on it is closed after ${KEEP_ALIVE_TIMEOUT_MS / 1000} seconds`));
+  const kilobytes = Number(readme.match(/first line and headers pass (\d+) KB/)[1]);
+  // On a connection of its own each time: one that has carried an answer is closed without a second.
+  const status = (bytes) => new Promise((resolve, reject) => {
+    http.get(`${base}/gen?x=${'a'.repeat(bytes)}`, { agent: false }, (res) => {
+      res.resume();
+      resolve(res.statusCode);
+    }).on('error', reject);
+  });
+  assert.equal(await status(kilobytes * 1024 - 1000), 200);
+  assert.equal(await status(kilobytes * 1024), 431);
 });
 
 test('the operators and numbers the README states are the server\'s', () => {

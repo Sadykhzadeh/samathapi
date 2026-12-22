@@ -75,6 +75,13 @@ test('the benchmark takes a path given without its leading slash', { timeout: 60
   assert.deepEqual(rows.map((cells) => cells.at(-1)), ['0']);
 });
 
+test('the benchmark measures a path with a space or a fragment as the answer it checked', { timeout: 60_000 }, async () => {
+  const { stdout } = await run(process.execPath, [bench, '--seconds', '0.2', '/gen?note=my quiz', '/gen?count=2#two']);
+  const rows = stdout.split('\n').filter((line) => /^│\s*\//.test(line)).map((line) => line.split('│').map((cell) => cell.trim()).filter(Boolean));
+  assert.deepEqual(rows.map((cells) => cells[0]), ['/gen?note=my%20quiz', '/gen?count=2']);
+  assert.deepEqual(rows.map((cells) => cells.at(-1)), ['0', '0']);
+});
+
 const parentOf = async (pid) => {
   for (const entry of await readdir('/proc')) {
     if (!/^[0-9]+$/.test(entry)) continue;

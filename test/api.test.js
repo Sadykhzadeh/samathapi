@@ -1081,6 +1081,21 @@ test('a CONNECT gets the 405 the other methods get, and its connection is closed
   assert.ok(reply.endsWith('{"error":"method not allowed"}'), reply);
 });
 
+test('a CONNECT sent right behind other requests is answered after them, and the server stays up', async () => {
+  const { port } = server.address();
+  const host = 'HTTP/1.1\r\nHost: x\r\n';
+  for (const [ahead, statuses] of [
+    [`GET /healthz ${host}\r\n`, ['200', '405']],
+    [`GET /healthz ${host}\r\nGET /nope ${host}\r\n`, ['200', '404', '405']],
+    [`GET /healthz ${host}Expect: foo\r\n\r\n`, ['417', '405']],
+    [`GET /healthz ${host}Connection: close\r\n\r\n`, ['200']],
+  ]) {
+    const reply = await exchange(port, `${ahead}CONNECT example.test:443 ${host}\r\n`);
+    assert.deepEqual([...reply.matchAll(/HTTP\/1\.1 (\d{3}) /g)].map(([, status]) => status), statuses, ahead);
+  }
+  assert.equal((await fetch(`${base}/healthz`)).status, 200);
+});
+
 test('an Expect other than 100-continue gets a JSON 417 with the CORS header', async () => {
   const { port } = server.address();
   const socket = net.connect(port, '127.0.0.1');
@@ -1374,6 +1389,27 @@ test('a request the parser refuses is answered in JSON with the CORS header, as 
   assert.equal((await fetch(`${base}/healthz`)).status, 200);
 });
 
+test('a client that is still sending when it is refused reads why, and is not reset', async () => {
+  const socket = net.connect(server.address().port, '127.0.0.1');
+  await once(socket, 'connect');
+  socket.setEncoding('utf8');
+  socket.write(`GET /gen HTTP/1.1\r\nHost: x\r\nX-Long: ${'a'.repeat(20_000)}`);
+  for (let i = 0; i < 20; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    socket.write('a'.repeat(20_000));
+  }
+  socket.end('\r\n\r\n');
+  let answer = '';
+  for await (const chunk of socket) answer += chunk;
+  assert.deepEqual(answer.match(/HTTP\/1\.1 \d{3}/g), ['HTTP/1.1 431']);
+});
+
+test('the requests ahead of one the parser refuses are all answered', async () => {
+  const get = (path) => `GET ${path} HTTP/1.1\r\nHost: x\r\n\r\n`;
+  const answer = await exchange(server.address().port, `${get('/healthz')}${get('/nope')}${get('/healthz')}NOT HTTP AT ALL\r\n\r\n`);
+  assert.deepEqual(answer.match(/HTTP\/1\.1 \d{3}/g), ['HTTP/1.1 200', 'HTTP/1.1 404', 'HTTP/1.1 200']);
+});
+
 test('a request that stalls past the headers timeout is answered 408 in JSON, then closed', { timeout: 15000 }, async () => {
   const app = createApp(readConfig({}), undefined, { headers: 300, request: 5000, keepAlive: 1000, check: 50 });
   const { server: slow } = await listen(app);
@@ -1401,6 +1437,31 @@ test('a request whose body stalls on a kept-alive connection is closed without a
   await once(socket, 'close');
   slow.close();
   assert.deepEqual(answer.match(/HTTP\/1\.1 \d{3}/g), ['HTTP/1.1 200', 'HTTP/1.1 405']);
+});
+
+test('a refused connection is cut when the client never closes its side', { timeout: 15000 }, async () => {
+  const app = createApp(readConfig({}), undefined, { headers: 300, request: 5000, keepAlive: 500, check: 50 });
+  const { server: slow } = await listen(app);
+  for (const [payload, status] of [
+    ['CONNECT example.test:443 HTTP/1.1\r\nHost: x\r\n\r\n', 405],
+    ['GET /gen?seed=1 HTT', 408],
+  ]) {
+    const accepted = once(slow, 'connection');
+    const socket = net.connect({ port: slow.address().port, host: '127.0.0.1', allowHalfOpen: true });
+    socket.on('error', () => {});
+    const [held] = await accepted;
+    const closed = once(held, 'close');
+    let answer = '';
+    socket.on('data', (chunk) => { answer += chunk; });
+    socket.write(payload);
+    await once(socket, 'end');
+    const ended = performance.now();
+    await closed;
+    assert.match(answer, new RegExp(`^HTTP/1\\.1 ${status} `));
+    assert.ok(performance.now() - ended < 2000, `${status} held for ${performance.now() - ended} ms`);
+    socket.destroy();
+  }
+  slow.close();
 });
 
 test('a client that stalls mid-request-line is dropped at the headers timeout, and others are still served', { timeout: 15000 }, async () => {

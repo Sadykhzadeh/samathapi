@@ -639,13 +639,24 @@ const GZIP_FROM = 1024;
 const GZIPPED = { 'Content-Encoding': 'gzip' };
 const VARY = 'Accept, Accept-Encoding';
 
-// Whether an Accept-Encoding header lists gzip with a q above 0.
-const acceptsGzip = (header) => header !== undefined && header.split(',').some((part) => {
-  const [name, ...params] = part.split(';');
-  if (name.trim().toLowerCase() !== 'gzip') return false;
-  const q = params.map((param) => param.trim().toLowerCase()).find((param) => param.startsWith('q='));
-  return q === undefined || weightOf(q) > 0;
-});
+// The weight an Accept-Encoding header gives a coding, undefined when it does not list it.
+const codingWeight = (header, coding) => {
+  for (const part of header.split(',')) {
+    const [name, ...params] = part.split(';');
+    if (name.trim().toLowerCase() !== coding) continue;
+    const q = params.map((param) => param.trim().toLowerCase()).find((param) => param.startsWith('q='));
+    return q === undefined ? 1 : weightOf(q);
+  }
+  return undefined;
+};
+
+// Whether an Accept-Encoding header lists gzip with a q above 0, and does not ask
+// for the bytes as they are, which it calls identity, ahead of it.
+const acceptsGzip = (header) => {
+  if (header === undefined) return false;
+  const gzip = codingWeight(header, 'gzip') ?? 0;
+  return gzip > 0 && gzip >= (codingWeight(header, 'identity') ?? 0);
+};
 
 const etagOf = (body) => `"${createHash('sha256').update(body).digest('base64url').slice(0, 22)}"`;
 
@@ -871,10 +882,27 @@ export const createApp = (config, generate = mathGen, timeouts = {}) => {
     }
   };
 
+  // The last answer each connection still has to write. A client may send its next
+  // request before it has read the answer to the one before, and an answer that is
+  // written past Node, which keeps the order of its own, has to wait for that one.
+  const unwritten = new WeakMap();
+  const queue = ({ socket }, res) => {
+    unwritten.set(socket, res);
+    res.on('finish', () => {
+      if (unwritten.get(socket) === res) unwritten.delete(socket);
+    });
+  };
+  const afterAnswers = (socket, next) => {
+    const last = unwritten.get(socket);
+    if (last === undefined) next();
+    else last.on('finish', next);
+  };
+
   // Node answers an HTTP/1.1 request without a Host header with a bare 400 before
   // any handler sees it, so it is asked not to and the check is made here, where
   // the answer is the JSON error with its CORS header and has its log line.
   const server = http.createServer({ requireHostHeader: false }, (req, res) => {
+    queue(req, res);
     if (config.accessLog) logAccess(req, res);
     if (req.httpVersion === '1.1' && req.headers.host === undefined) {
       send(res, 400, JSON_TYPE, '{"error":"bad request"}', { Connection: 'close' });
@@ -888,21 +916,37 @@ export const createApp = (config, generate = mathGen, timeouts = {}) => {
       else res.destroy();
     }
   });
+  // A refused connection is ended from this side once its answer is written, but
+  // stays open until the client ends its own, which one that never does would put
+  // off for good. So it is cut after as long as an idle connection is kept.
+  const cutLater = (socket) => {
+    const cut = setTimeout(() => socket.destroy(), server.keepAliveTimeout);
+    socket.on('close', () => clearTimeout(cut));
+  };
+
   // A CONNECT gets the 405 that any other method the server does not take gets,
   // and its socket is closed once that is written. A client that resets the
   // connection first makes that write fail, and nothing else listens to the
-  // socket, so an error on it closes the socket here.
+  // socket, so an error on it closes the socket here. An answer before it may have
+  // closed the connection, and then there is nothing to answer on.
   server.on('connect', (req, socket) => {
-    const res = new http.ServerResponse(req);
-    if (config.accessLog) logAccess(req, res);
     socket.on('error', () => socket.destroy());
-    res.assignSocket(socket);
-    res.on('finish', () => socket.end());
-    send(res, 405, JSON_TYPE, '{"error":"method not allowed"}', { Allow: ALLOWED, Connection: 'close' });
+    // Node reads nothing more from this socket, so the client's end would go unseen.
+    socket.resume();
+    cutLater(socket);
+    afterAnswers(socket, () => {
+      if (!socket.writable) return;
+      const res = new http.ServerResponse(req);
+      if (config.accessLog) logAccess(req, res);
+      res.assignSocket(socket);
+      res.on('finish', () => socket.end());
+      send(res, 405, JSON_TYPE, '{"error":"method not allowed"}', { Allow: ALLOWED, Connection: 'close' });
+    });
   });
   // An Expect header other than 100-continue is answered by Node with a bare
   // 417 and no request event, so it gets the JSON error and its log line here.
   server.on('checkExpectation', (req, res) => {
+    queue(req, res);
     if (config.accessLog) logAccess(req, res);
     send(res, 417, JSON_TYPE, '{"error":"expectation failed"}');
   });
@@ -910,15 +954,28 @@ export const createApp = (config, generate = mathGen, timeouts = {}) => {
   // that runs past a timeout, gets the JSON error the other refusals get, with
   // the CORS header, so a page on another origin can read why. Node would
   // otherwise send a bare status line. A socket that has already carried an
-  // answer, such as a request whose body stalls after its 405, gets no second one.
+  // answer, such as a request whose body stalls after its 405, gets no second one,
+  // and is ended once the requests ahead of the refused one have their answers.
   // Such an answer has no method or path to log, so its line has dashes in
   // their place and its time runs from the connection, which the timeouts count from.
+  //
+  // What the client goes on sending, as the rest of a head over the limit, is
+  // refused again piece by piece and is left alone: closing the socket on it
+  // would reset the connection, and the client could lose the answer.
+  const refused = new WeakSet();
   const connected = new WeakMap();
   if (config.accessLog) server.on('connection', (socket) => connected.set(socket, process.hrtime.bigint()));
   server.on('clientError', (error, socket) => {
+    if (refused.has(socket)) return;
+    refused.add(socket);
     socket.on('error', () => socket.destroy());
-    if (!socket.writable || socket.bytesWritten > 0) {
+    if (!socket.writable) {
       socket.destroy();
+      return;
+    }
+    cutLater(socket);
+    if (socket.bytesWritten > 0) {
+      afterAnswers(socket, () => socket.end());
       return;
     }
     const status = { HPE_HEADER_OVERFLOW: 431, ERR_HTTP_REQUEST_TIMEOUT: 408 }[error.code] ?? 400;

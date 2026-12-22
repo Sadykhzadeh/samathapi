@@ -66,7 +66,13 @@ const scenarios = (chosen.length > 0 ? chosen : [
   '/gen?count=100&seed=2024&length=12&brackets=true',
   '/gen?count=100&answerMin=50&answerMax=100',
   '/gen?count=100&length=12&brackets=true',
-]).map((path) => (path.startsWith('/') ? path : `/${path}`));
+]).map((path) => {
+  // As fetch asks for it, with a space escaped and what follows a # left out: the
+  // load below sends a path as it is written, and would measure another answer
+  // than the one that was checked.
+  const { pathname, search } = new URL(`http://127.0.0.1${path.startsWith('/') ? path : `/${path}`}`);
+  return `${pathname}${search}`;
+});
 
 const freePort = async () => {
   const probeServer = net.createServer().listen(0, '127.0.0.1');
