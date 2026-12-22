@@ -946,9 +946,16 @@ export const createApp = (config, generate = mathGen, timeouts = {}) => {
   // answer, such as a request whose body stalls after its 405, gets no second one.
   // Such an answer has no method or path to log, so its line has dashes in
   // their place and its time runs from the connection, which the timeouts count from.
+  //
+  // What the client goes on sending, as the rest of a head over the limit, is
+  // refused again piece by piece and is left alone: closing the socket on it
+  // would reset the connection, and the client could lose the answer.
+  const refused = new WeakSet();
   const connected = new WeakMap();
   if (config.accessLog) server.on('connection', (socket) => connected.set(socket, process.hrtime.bigint()));
   server.on('clientError', (error, socket) => {
+    if (refused.has(socket)) return;
+    refused.add(socket);
     socket.on('error', () => socket.destroy());
     if (!socket.writable || socket.bytesWritten > 0) {
       socket.destroy();

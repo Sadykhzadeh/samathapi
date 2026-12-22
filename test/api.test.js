@@ -1389,6 +1389,21 @@ test('a request the parser refuses is answered in JSON with the CORS header, as 
   assert.equal((await fetch(`${base}/healthz`)).status, 200);
 });
 
+test('a client that is still sending when it is refused reads why, and is not reset', async () => {
+  const socket = net.connect(server.address().port, '127.0.0.1');
+  await once(socket, 'connect');
+  socket.setEncoding('utf8');
+  socket.write(`GET /gen HTTP/1.1\r\nHost: x\r\nX-Long: ${'a'.repeat(20_000)}`);
+  for (let i = 0; i < 20; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    socket.write('a'.repeat(20_000));
+  }
+  socket.end('\r\n\r\n');
+  let answer = '';
+  for await (const chunk of socket) answer += chunk;
+  assert.deepEqual(answer.match(/HTTP\/1\.1 \d{3}/g), ['HTTP/1.1 431']);
+});
+
 test('a request that stalls past the headers timeout is answered 408 in JSON, then closed', { timeout: 15000 }, async () => {
   const app = createApp(readConfig({}), undefined, { headers: 300, request: 5000, keepAlive: 1000, check: 50 });
   const { server: slow } = await listen(app);
