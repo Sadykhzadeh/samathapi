@@ -5,7 +5,7 @@ import http from 'node:http';
 import { parse } from 'dotenv';
 import {
   ANSWER_LEAST, ANSWER_LIMIT, ANSWER_SPAN, CACHE_BYTES, COUNT_MAX, DEFAULT_RANGE, HEADERS_TIMEOUT_MS, KEEP_ALIVE_TIMEOUT_MS, LENGTH_MAX, LENGTH_MIN, MAX_LEAST, MAX_MOST,
-  OPERATOR_NAMES, PARAMETERS, REDRAWS, SEED_MAX, createApp, readConfig,
+  OPERATOR_NAMES, PARAMETERS, REDRAWS, REFUSALS, REFUSALS_IN_ALL, SEED_MAX, createApp, readConfig,
 } from '../app.js';
 
 // "<task> <opt1>,<opt2>,<opt3>,<opt4> <answer>"
@@ -147,6 +147,7 @@ test('the operators and numbers the README states are the server\'s', () => {
   const [row] = rowsOf('operators');
   for (const name of Object.keys(OPERATOR_NAMES)) assert.ok(row.includes(`\`${name}\``), name);
   assert.ok(readme.includes(`${REDRAWS} times in all`), 'the repeat limit');
+  assert.ok(readme.includes(`at most ${REFUSALS} times for one task and ${REFUSALS_IN_ALL} times for a`), 'the refusal limits');
   assert.ok(readme.includes(`up to ${CACHE_BYTES / 2 ** 20} MB`), 'the cache size');
 });
 

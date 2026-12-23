@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import net from 'node:net';
 import { mathGen } from 'samathgen';
-import { COUNT_MAX, MAX_LEAST, MAX_MOST, SEED_MAX, createApp, drawOptions, drawSound, readConfig, unbuildableLength } from '../app.js';
+import { COUNT_MAX, MAX_LEAST, MAX_MOST, REFUSALS, REFUSALS_IN_ALL, SEED_MAX, createApp, drawOptions, drawSound, readConfig, unbuildableLength } from '../app.js';
 import { evaluate } from '../evaluate.js';
 
 // "<task> <opt1>,<opt2>,<opt3>,<opt4> <answer>", which SaMathCLI splits on
@@ -382,6 +382,77 @@ test('operators that cannot make a task together with the rest are a 400 from th
     assert.match(await res.text(), /^no task of 12 terms evaluating to /, query);
   }
   assert.equal((await fetch(`${base}/gen?operators=divide&length=12`)).status, 200, 'with brackets it can');
+});
+
+test('options that build a task from one draw and not from the next are served', async () => {
+  // At most half of the draws of each of these are refused, so a quiz of 20 nearly always holds one.
+  for (const query of [
+    'operators=divide&brackets=never&negatives=false&max=100&length=4',
+    'operators=subtract&brackets=never&negatives=false&max=20&length=7',
+  ]) {
+    const quiz = await fetch(`${base}/gen?${query}&count=20`);
+    assert.equal(quiz.status, 200, query);
+    assert.equal((await quiz.json()).length, 20);
+    const seeded = await (await fetch(`${base}/gen?${query}&count=20&seed=1`)).json();
+    for (const [i, task] of seeded.entries()) {
+      const alone = await (await fetch(`${base}/gen?${query}&seed=${1 + i}`)).json();
+      assert.deepEqual(alone, task, `task ${i} of ${query}`);
+      assert.equal(evaluate(task.task.join(''), { negatives: false }), task.answer);
+    }
+  }
+});
+
+test('a quiz of a few tasks that are refused now and then repeats rather than fails', async () => {
+  // Most of the 100 are drawn again for being repeats, and those draws are refused as often as any other.
+  const res = await fetch(`${base}/gen?operators=divide&brackets=never&negatives=false&max=100&length=4&count=100`);
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).length, 100);
+});
+
+test('a refusal is believed after a bounded number of draws', async () => {
+  let draws = 0;
+  let refusedAhead = Infinity;
+  let message;
+  const app = await listen(createApp(readConfig({}), (length, options) => {
+    if (draws++ % (refusedAhead + 1) < refusedAhead) throw new RangeError('no task can be built');
+    return mathGen(length, options);
+  }));
+  const ask = async (query) => {
+    draws = 0;
+    const res = await fetch(`${app.base}/gen?${query}`);
+    message = (await res.json()).error;
+    return [res.status, draws];
+  };
+  try {
+    assert.deepEqual(await ask(''), [400, REFUSALS]);
+    assert.equal(message, 'no task can be built');
+    assert.deepEqual(await ask('seed=1'), [400, REFUSALS]);
+    refusedAhead = REFUSALS - 1;
+    assert.deepEqual(await ask('seed=1'), [200, REFUSALS]);
+    assert.deepEqual(await ask('seed=1&count=2'), [200, 2 * REFUSALS]);
+    const [status, asked] = await ask('seed=1&count=100');
+    assert.equal(status, 400);
+    assert.ok(asked >= REFUSALS_IN_ALL && asked < REFUSALS_IN_ALL + 10, `${asked} draws`);
+    assert.match(message, /^only 5 of the 100 tasks could be built, .* ask for a smaller count$/);
+  } finally {
+    app.server.close();
+  }
+});
+
+test('a quiz refused after a task of its length was built does not say that none can be', async () => {
+  const app = await listen(createApp(readConfig({}), (length, options) => {
+    if (options.seed !== 1) throw new RangeError('no task can be built');
+    return mathGen(length, options);
+  }));
+  const errorOf = async (query) => (await (await fetch(`${app.base}/gen?${query}`)).json()).error;
+  try {
+    assert.match(await errorOf('seed=1&count=3&length=3'), /^only 1 of the 3 tasks could be built, /);
+    assert.equal(await errorOf('seed=2&count=3&length=3'), 'no task can be built');
+    // The task that is refused may be of another length than the one that was built.
+    assert.equal(await errorOf('seed=1&count=3'), 'no task can be built');
+  } finally {
+    app.server.close();
+  }
 });
 
 test('max reaches the generator as a number, and without it nothing is said', async () => {
