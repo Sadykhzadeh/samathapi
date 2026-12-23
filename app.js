@@ -763,6 +763,39 @@ export const unbuildableLength = (config, generate = mathGen) => {
   return unbuildable(generate, lengthsOf(usable), optionsOf(usable));
 };
 
+// A line for each setting that is given but not taken as it is given, saying
+// what the server uses in its place. A server that starts on a setting it does
+// not take would otherwise hand a class that counts within 20 larger numbers
+// without a word. A blank setting is the same as none. `operators` is not
+// here, as the server does not start on one it cannot read.
+export const settingNotes = (env, generate = mathGen) => {
+  const config = readConfig(env);
+  const given = (name) => env[name] !== undefined && env[name] !== '';
+  const notes = [];
+  const check = (name, rule, taken, used) => {
+    if (given(name) && !taken) notes.push(`${complaint(name, rule, env[name])}, so ${used}`);
+  };
+  const oneOf = (name, ...values) => values.includes(env[name]);
+  check('PORT', 'a whole number from 1 to 65535', wholeSetting(env.PORT) === config.port, `the port is ${config.port}`);
+  for (const name of ['lengthFrom', 'lengthTo']) {
+    check(name, `a whole number from ${LENGTH_MIN} to ${LENGTH_MAX}`, wholeSetting(env[name]) === config[name], `it is ${config[name]}`);
+  }
+  check('brackets', 'true, false or never', oneOf('brackets', 'true', 'false', 'never'), 'it is false');
+  check('negatives', 'true or false', oneOf('negatives', 'true', 'false'), 'it is true');
+  check('accessLog', 'true or false', oneOf('accessLog', 'true', 'false'), 'it is false');
+  check('max', `a whole number from ${MAX_LEAST} to ${MAX_MOST}`, config.max !== undefined, `it is ${MAX_MOST}`);
+  const ends = ['answerMin', 'answerMax'].filter(given);
+  if (ends.length === 1) {
+    notes.push(`${ends[0]} needs ${ends[0] === 'answerMin' ? 'answerMax' : 'answerMin'} as well, so it is ignored`);
+  } else if (ends.length === 2 && config.answers === undefined) {
+    const { error } = readRequest({ answerMin: env.answerMin, answerMax: env.answerMax }, config, false);
+    notes.push(`${error}, so answerMin and answerMax are ignored`);
+  } else if (ends.length === 2 && usableAnswers(config, generate).answers === undefined) {
+    notes.push(`${unbuildable(generate, lengthsOf(config), optionsOf(config))}, so answerMin and answerMax are ignored`);
+  }
+  return notes;
+};
+
 // `generate` is mathGen unless a test hands in something else. What comes
 // back is a plain http.Server, not yet listening.
 export const createApp = (config, generate = mathGen, timeouts = {}) => {

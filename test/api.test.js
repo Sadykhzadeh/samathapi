@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import net from 'node:net';
 import { mathGen } from 'samathgen';
-import { COUNT_MAX, MAX_LEAST, MAX_MOST, REFUSALS, REFUSALS_IN_ALL, SEED_MAX, createApp, drawOptions, drawSound, readConfig, unbuildableLength } from '../app.js';
+import { COUNT_MAX, MAX_LEAST, MAX_MOST, REFUSALS, REFUSALS_IN_ALL, SEED_MAX, createApp, drawOptions, drawSound, readConfig, settingNotes, unbuildableLength } from '../app.js';
 import { evaluate } from '../evaluate.js';
 
 // "<task> <opt1>,<opt2>,<opt3>,<opt4> <answer>", which SaMathCLI splits on
@@ -1077,6 +1077,28 @@ test('readConfig does not read a whole number out of a setting that has more in 
     { lengthFrom: 2, lengthTo: 4, brackets: false, negatives: true, max: undefined, answers: undefined, operators: undefined, accessLog: false, port: 3000 },
   );
   assert.equal(readConfig({ lengthTo: '-3' }).lengthTo, 2);
+});
+
+test('every setting that is not taken as given has a note with what is used, and one that is has none', () => {
+  const taken = {
+    PORT: '8080', lengthFrom: '12', lengthTo: '2', brackets: 'never', negatives: 'false', accessLog: 'true',
+    max: '20', answerMin: '0', answerMax: '20',
+  };
+  assert.deepEqual(settingNotes({}), []);
+  assert.deepEqual(settingNotes({ ...taken, operators: 'add,subtract', lengthFrom: '2', lengthTo: '3' }), []);
+  assert.deepEqual(settingNotes(Object.fromEntries(Object.keys(taken).map((name) => [name, '']))), []);
+  for (const [env, note] of [
+    [{ PORT: '70000' }, 'PORT must be a whole number from 1 to 65535, not "70000", so the port is 3000'],
+    [{ lengthFrom: '3.5' }, 'lengthFrom must be a whole number from 2 to 12, not "3.5", so it is 2'],
+    [{ lengthTo: '20' }, 'lengthTo must be a whole number from 2 to 12, not "20", so it is 12'],
+    [{ brackets: 'TRUE' }, 'brackets must be true, false or never, not "TRUE", so it is false'],
+    [{ accessLog: '1' }, 'accessLog must be true or false, not "1", so it is false'],
+    [{ answerMax: '100' }, 'answerMax needs answerMin as well, so it is ignored'],
+    [{ answerMin: '0', answerMax: '200' }, 'answerMax must be at most 100 more than answerMin, 200 is 200 more than 0, so answerMin and answerMax are ignored'],
+    [{ answerMin: '0', answerMax: '30', max: '20' }, 'answerMax must not be more than max, 30 is more than 20, the server\'s default max, so answerMin and answerMax are ignored'],
+  ]) assert.deepEqual(settingNotes(env), [note]);
+  const [unbuilt] = settingNotes({ operators: 'multiply', answerMin: '0', answerMax: '0' });
+  assert.match(unbuilt, /^no task of 2 terms evaluating to 0 can be built from .*, so answerMin and answerMax are ignored$/);
 });
 
 test('readConfig falls back on a PORT that is not a port', () => {

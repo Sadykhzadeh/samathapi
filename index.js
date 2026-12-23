@@ -1,7 +1,7 @@
 import { lstatSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { config as loadEnv } from 'dotenv';
-import { createApp, OPERATOR_NAMES, readConfig, unbuildableLength, version } from './app.js';
+import { createApp, OPERATOR_NAMES, readConfig, settingNotes, unbuildableLength, version } from './app.js';
 
 const usage = 'usage: node . [--help] [--version], with the settings in the environment or in a .env beside index.js';
 // Any other argument would be ignored while the server runs on the settings it
@@ -62,6 +62,7 @@ if (config.operators === undefined && process.env.operators !== undefined && pro
     : `operators must be some of add, subtract, multiply and divide, separated by commas, not ${JSON.stringify(process.env.operators)}, so the server does not start`);
   process.exit(1);
 }
+for (const note of settingNotes(process.env)) console.error(note);
 const problem = unbuildableLength(config);
 if (problem) {
   console.error(`${problem}, so lengthFrom and lengthTo must be lengths it can build`);
