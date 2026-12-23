@@ -496,6 +496,29 @@ const cliLine = ({ task, answer, quizOptions }) =>
 // not past the max, which is MAX_MOST when the request names none.
 const room = ({ negatives, max }) => ({ floor: negatives ? -Infinity : 0, ceiling: max ?? MAX_MOST });
 
+// Some options build a task from one draw and not from the next: subtract
+// alone within 20, without negatives or brackets, is refused about once in
+// twenty draws at 6 numbers and once in two at 7. A refusal says that no task
+// can be built, so it is believed only after REFUSALS draws of one task in a
+// row, or REFUSALS_IN_ALL over a whole request, which bounds the time that
+// options nothing can be built from take. A seeded task goes on to seeds past the
+// ones a request can name, always the same ones, so it stays the task for its seed.
+export const REFUSALS = 40;
+export const REFUSALS_IN_ALL = 200;
+
+const drawBuilt = (generate, length, options, budget) => {
+  for (let refused = 0; ; refused++) {
+    const seed = options.seed === undefined ? undefined : options.seed + refused * (SEED_MAX + 1);
+    try {
+      return drawSound(generate, length, seed === undefined ? options : { ...options, seed });
+    } catch (error) {
+      const again = error instanceof Refused && error.cause instanceof RangeError
+        && refused + 1 < REFUSALS && --budget.refusals > 0;
+      if (!again) throw error;
+    }
+  }
+};
+
 // The generator is not asked for quiz options: they are drawn below, from the
 // range the answer comes from, which it knows nothing about.
 // With an answer range the generator draws each task's answer from it, the
@@ -506,7 +529,7 @@ const room = ({ negatives, max }) => ({ floor: negatives ? -Infinity : 0, ceilin
 // server picks itself, the length when the request has none and the options,
 // comes from a generator of its own that the same seed starts, so the same
 // seed is the same task and Math.random has no part in it.
-const drawTask = (generate, request, config, seed) => {
+const drawTask = (generate, request, config, budget, seed) => {
   const { answers } = request;
   const random = seed === undefined ? Math.random : mulberry32(seed);
   const length = request.length ?? genNumber(config.lengthFrom, config.lengthTo, random);
@@ -515,7 +538,7 @@ const drawTask = (generate, request, config, seed) => {
   if (request.operators) options.operators = request.operators;
   if (request.max !== undefined) options.max = request.max;
   if (answers) options.answer = [answers.min, answers.max];
-  const drawn = drawSound(generate, length, options);
+  const drawn = drawBuilt(generate, length, options, budget);
   const quizOptions = drawn && drawOptions(drawn.result.answer, answers ?? defaultRange(request.max), random, room(request));
   return drawn && { text: drawn.text, task: { ...drawn.result, quizOptions } };
 };
@@ -524,13 +547,18 @@ const drawTask = (generate, request, config, seed) => {
 // up to ATTEMPTS times before the repeat is served. A narrow request has few
 // tasks to give, as an answer of exactly 1 within two numbers has, and 100 of
 // them would draw again and again, so the redraws of a whole request are
-// limited too: past REDRAWS the rest may repeat.
+// limited too: past REDRAWS the rest may repeat. A redraw the generator refuses
+// is one of them and is not tried again, as there is a task to serve already.
 export const REDRAWS = 500;
 
 const drawFresh = (generate, request, config, asked, budget) => {
   let drawn;
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
-    drawn = drawTask(generate, request, config);
+    try {
+      drawn = drawTask(generate, request, config, drawn ? { refusals: 1 } : budget);
+    } catch (error) {
+      if (!drawn || !(error instanceof Refused)) throw error;
+    }
     if (!drawn) break;
     if (!asked.has(drawn.text)) break;
     if (--budget.redraws < 0) break;
@@ -545,11 +573,21 @@ const drawFresh = (generate, request, config, asked, budget) => {
 const drawTasks = (generate, request, config) => {
   const tasks = [];
   const asked = new Set();
-  const budget = { redraws: REDRAWS };
+  const budget = { redraws: REDRAWS, refusals: REFUSALS_IN_ALL };
   for (let i = 0; i < (request.count ?? 1); i++) {
-    const drawn = request.seed === undefined
-      ? drawFresh(generate, request, config, asked, budget)
-      : drawTask(generate, request, config, (request.seed + i) % (SEED_MAX + 1));
+    let drawn;
+    try {
+      drawn = request.seed === undefined
+        ? drawFresh(generate, request, config, asked, budget)
+        : drawTask(generate, request, config, budget, (request.seed + i) % (SEED_MAX + 1));
+    } catch (error) {
+      // The generator's message, that no task of this length can be built, is
+      // wrong once one has been. One task alone never uses the budget up, so
+      // without a length of the request's own that is known when it is gone.
+      const built = request.length === undefined ? budget.refusals <= 0 : i > 0;
+      if (!(error instanceof Refused) || !built) throw error;
+      throw new Refused(`only ${i} of the ${request.count} tasks could be built, as most draws with these options are refused, so ask for a smaller count`, { cause: error.cause });
+    }
     if (!drawn) throw new Error(`no sound task in ${ATTEMPTS} attempts`);
     tasks.push(drawn.task);
   }
@@ -723,6 +761,39 @@ const usableAnswers = (config, generate) => {
 export const unbuildableLength = (config, generate = mathGen) => {
   const usable = usableAnswers(config, generate);
   return unbuildable(generate, lengthsOf(usable), optionsOf(usable));
+};
+
+// A line for each setting that is given but not taken as it is given, saying
+// what the server uses in its place. A server that starts on a setting it does
+// not take would otherwise hand a class that counts within 20 larger numbers
+// without a word. A blank setting is the same as none. `operators` is not
+// here, as the server does not start on one it cannot read.
+export const settingNotes = (env, generate = mathGen) => {
+  const config = readConfig(env);
+  const given = (name) => env[name] !== undefined && env[name] !== '';
+  const notes = [];
+  const check = (name, rule, taken, used) => {
+    if (given(name) && !taken) notes.push(`${complaint(name, rule, env[name])}, so ${used}`);
+  };
+  const oneOf = (name, ...values) => values.includes(env[name]);
+  check('PORT', 'a whole number from 1 to 65535', wholeSetting(env.PORT) === config.port, `the port is ${config.port}`);
+  for (const name of ['lengthFrom', 'lengthTo']) {
+    check(name, `a whole number from ${LENGTH_MIN} to ${LENGTH_MAX}`, wholeSetting(env[name]) === config[name], `it is ${config[name]}`);
+  }
+  check('brackets', 'true, false or never', oneOf('brackets', 'true', 'false', 'never'), 'it is false');
+  check('negatives', 'true or false', oneOf('negatives', 'true', 'false'), 'it is true');
+  check('accessLog', 'true or false', oneOf('accessLog', 'true', 'false'), 'it is false');
+  check('max', `a whole number from ${MAX_LEAST} to ${MAX_MOST}`, config.max !== undefined, `it is ${MAX_MOST}`);
+  const ends = ['answerMin', 'answerMax'].filter(given);
+  if (ends.length === 1) {
+    notes.push(`${ends[0]} needs ${ends[0] === 'answerMin' ? 'answerMax' : 'answerMin'} as well, so it is ignored`);
+  } else if (ends.length === 2 && config.answers === undefined) {
+    const { error } = readRequest({ answerMin: env.answerMin, answerMax: env.answerMax }, config, false);
+    notes.push(`${error}, so answerMin and answerMax are ignored`);
+  } else if (ends.length === 2 && usableAnswers(config, generate).answers === undefined) {
+    notes.push(`${unbuildable(generate, lengthsOf(config), optionsOf(config))}, so answerMin and answerMax are ignored`);
+  }
+  return notes;
 };
 
 // `generate` is mathGen unless a test hands in something else. What comes

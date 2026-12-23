@@ -239,6 +239,18 @@ test('an operators setting that names one twice stops the server before it liste
   assert.equal(server.output.stdout, '');
 });
 
+test('a setting the server does not take is named on stderr with what it uses instead, and the server starts', async () => {
+  const port = await freePort();
+  const server = start({ PORT: String(port), max: '5', negatives: 'False' });
+  await server.listening;
+  server.child.kill();
+  await server.exited;
+  assert.deepEqual(server.output.stderr.trim().split('\n'), [
+    'negatives must be true or false, not "False", so it is true',
+    'max must be a whole number from 10 to 10000, not "5", so it is 10000',
+  ]);
+});
+
 test('a blank operators setting is the same as none, so the server starts', async () => {
   const port = await freePort();
   const server = start({ PORT: String(port), operators: '' });

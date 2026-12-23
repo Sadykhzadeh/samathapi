@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import net from 'node:net';
 import { mathGen } from 'samathgen';
-import { COUNT_MAX, MAX_LEAST, MAX_MOST, SEED_MAX, createApp, drawOptions, drawSound, readConfig, unbuildableLength } from '../app.js';
+import { COUNT_MAX, MAX_LEAST, MAX_MOST, REFUSALS, REFUSALS_IN_ALL, SEED_MAX, createApp, drawOptions, drawSound, readConfig, settingNotes, unbuildableLength } from '../app.js';
 import { evaluate } from '../evaluate.js';
 
 // "<task> <opt1>,<opt2>,<opt3>,<opt4> <answer>", which SaMathCLI splits on
@@ -382,6 +382,77 @@ test('operators that cannot make a task together with the rest are a 400 from th
     assert.match(await res.text(), /^no task of 12 terms evaluating to /, query);
   }
   assert.equal((await fetch(`${base}/gen?operators=divide&length=12`)).status, 200, 'with brackets it can');
+});
+
+test('options that build a task from one draw and not from the next are served', async () => {
+  // At most half of the draws of each of these are refused, so a quiz of 20 nearly always holds one.
+  for (const query of [
+    'operators=divide&brackets=never&negatives=false&max=100&length=4',
+    'operators=subtract&brackets=never&negatives=false&max=20&length=7',
+  ]) {
+    const quiz = await fetch(`${base}/gen?${query}&count=20`);
+    assert.equal(quiz.status, 200, query);
+    assert.equal((await quiz.json()).length, 20);
+    const seeded = await (await fetch(`${base}/gen?${query}&count=20&seed=1`)).json();
+    for (const [i, task] of seeded.entries()) {
+      const alone = await (await fetch(`${base}/gen?${query}&seed=${1 + i}`)).json();
+      assert.deepEqual(alone, task, `task ${i} of ${query}`);
+      assert.equal(evaluate(task.task.join(''), { negatives: false }), task.answer);
+    }
+  }
+});
+
+test('a quiz of a few tasks that are refused now and then repeats rather than fails', async () => {
+  // Most of the 100 are drawn again for being repeats, and those draws are refused as often as any other.
+  const res = await fetch(`${base}/gen?operators=divide&brackets=never&negatives=false&max=100&length=4&count=100`);
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).length, 100);
+});
+
+test('a refusal is believed after a bounded number of draws', async () => {
+  let draws = 0;
+  let refusedAhead = Infinity;
+  let message;
+  const app = await listen(createApp(readConfig({}), (length, options) => {
+    if (draws++ % (refusedAhead + 1) < refusedAhead) throw new RangeError('no task can be built');
+    return mathGen(length, options);
+  }));
+  const ask = async (query) => {
+    draws = 0;
+    const res = await fetch(`${app.base}/gen?${query}`);
+    message = (await res.json()).error;
+    return [res.status, draws];
+  };
+  try {
+    assert.deepEqual(await ask(''), [400, REFUSALS]);
+    assert.equal(message, 'no task can be built');
+    assert.deepEqual(await ask('seed=1'), [400, REFUSALS]);
+    refusedAhead = REFUSALS - 1;
+    assert.deepEqual(await ask('seed=1'), [200, REFUSALS]);
+    assert.deepEqual(await ask('seed=1&count=2'), [200, 2 * REFUSALS]);
+    const [status, asked] = await ask('seed=1&count=100');
+    assert.equal(status, 400);
+    assert.ok(asked >= REFUSALS_IN_ALL && asked < REFUSALS_IN_ALL + 10, `${asked} draws`);
+    assert.match(message, /^only 5 of the 100 tasks could be built, .* ask for a smaller count$/);
+  } finally {
+    app.server.close();
+  }
+});
+
+test('a quiz refused after a task of its length was built does not say that none can be', async () => {
+  const app = await listen(createApp(readConfig({}), (length, options) => {
+    if (options.seed !== 1) throw new RangeError('no task can be built');
+    return mathGen(length, options);
+  }));
+  const errorOf = async (query) => (await (await fetch(`${app.base}/gen?${query}`)).json()).error;
+  try {
+    assert.match(await errorOf('seed=1&count=3&length=3'), /^only 1 of the 3 tasks could be built, /);
+    assert.equal(await errorOf('seed=2&count=3&length=3'), 'no task can be built');
+    // The task that is refused may be of another length than the one that was built.
+    assert.equal(await errorOf('seed=1&count=3'), 'no task can be built');
+  } finally {
+    app.server.close();
+  }
 });
 
 test('max reaches the generator as a number, and without it nothing is said', async () => {
@@ -1006,6 +1077,28 @@ test('readConfig does not read a whole number out of a setting that has more in 
     { lengthFrom: 2, lengthTo: 4, brackets: false, negatives: true, max: undefined, answers: undefined, operators: undefined, accessLog: false, port: 3000 },
   );
   assert.equal(readConfig({ lengthTo: '-3' }).lengthTo, 2);
+});
+
+test('every setting that is not taken as given has a note with what is used, and one that is has none', () => {
+  const taken = {
+    PORT: '8080', lengthFrom: '12', lengthTo: '2', brackets: 'never', negatives: 'false', accessLog: 'true',
+    max: '20', answerMin: '0', answerMax: '20',
+  };
+  assert.deepEqual(settingNotes({}), []);
+  assert.deepEqual(settingNotes({ ...taken, operators: 'add,subtract', lengthFrom: '2', lengthTo: '3' }), []);
+  assert.deepEqual(settingNotes(Object.fromEntries(Object.keys(taken).map((name) => [name, '']))), []);
+  for (const [env, note] of [
+    [{ PORT: '70000' }, 'PORT must be a whole number from 1 to 65535, not "70000", so the port is 3000'],
+    [{ lengthFrom: '3.5' }, 'lengthFrom must be a whole number from 2 to 12, not "3.5", so it is 2'],
+    [{ lengthTo: '20' }, 'lengthTo must be a whole number from 2 to 12, not "20", so it is 12'],
+    [{ brackets: 'TRUE' }, 'brackets must be true, false or never, not "TRUE", so it is false'],
+    [{ accessLog: '1' }, 'accessLog must be true or false, not "1", so it is false'],
+    [{ answerMax: '100' }, 'answerMax needs answerMin as well, so it is ignored'],
+    [{ answerMin: '0', answerMax: '200' }, 'answerMax must be at most 100 more than answerMin, 200 is 200 more than 0, so answerMin and answerMax are ignored'],
+    [{ answerMin: '0', answerMax: '30', max: '20' }, 'answerMax must not be more than max, 30 is more than 20, the server\'s default max, so answerMin and answerMax are ignored'],
+  ]) assert.deepEqual(settingNotes(env), [note]);
+  const [unbuilt] = settingNotes({ operators: 'multiply', answerMin: '0', answerMax: '0' });
+  assert.match(unbuilt, /^no task of 2 terms evaluating to 0 can be built from .*, so answerMin and answerMax are ignored$/);
 });
 
 test('readConfig falls back on a PORT that is not a port', () => {

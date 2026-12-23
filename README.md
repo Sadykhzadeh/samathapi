@@ -228,16 +228,21 @@ and no other, so there the options are still spread over 10 to 20 and a pupil
 who has noticed that 11 is never the answer can rule it out.
 
 A few combinations cannot be built, and a request that gets no task is a `400`
-that says which. `divide` alone with `brackets=never` runs out of room at 8
+that says which. `divide` alone with `brackets=never` runs out of room at 9
 numbers, where about one request in five is built, and at 10 none is; with
 `brackets=never` and `max=10`, none is built from 3. `subtract` alone with `negatives=false` and
-`brackets=never` under `max=20` builds about half its tasks at 7 numbers and
-few at 8; and `add` alone cannot make 12 numbers within `max=10` without
+`brackets=never` under `max=20` builds nearly every request at 8 numbers and
+few at 9; and `add` alone cannot make 12 numbers within `max=10` without
 negatives, since each is at least 1. Nor can it make an answer below its number of
 numbers, so never 0, for the same reason: `answerMin=0&answerMax=0` with
 `operators=add&negatives=false` is a `400` that names negative numbers, and
 that is the setting to change, since the same range builds `(-15)+15` with
 them.
+
+Near those limits samathgen builds a task from one draw and refuses the next,
+so a refused draw is drawn again, at most 40 times for one task and 200 times for a
+whole request. A `count` that runs into a limit after some tasks were built is a
+`400` that says how many, and a smaller one can still be served.
 
 ### Answers in a range of your own
 
@@ -353,7 +358,9 @@ Read from the environment, or from a `.env` file beside `index.js`. A `.env` sav
 as UTF-16, which Windows PowerShell 5.1 writes with `>` by default, stops the server
 with a message rather than being ignored. Any value that is not a whole number falls back to its default, as does a `PORT` outside
 1..65535, and lengths are clamped to 2..12 so a stray setting cannot produce a
-task longer than a client will read. When the generator cannot build a task of
+task longer than a client will read. The server prints a line to stderr at start for
+each setting it does not take as it is given, such as `max must be a whole number
+from 10 to 10000, not "5", so it is 10000`. When the generator cannot build a task of
 some length from `lengthFrom` to `lengthTo` with the other settings, the server
 does not start: it prints the reason and exits with code 1, since a request
 without a `length` would be refused.
